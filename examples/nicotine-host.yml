@@ -1,0 +1,24 @@
+host: nicotine
+port: 5035
+# Configure the absolute destination shared with the importer before enabling downloads.
+# downloads: /srv/music/incoming
+clients:
+  reader:
+    key_env: BRIDGE_READER_KEY
+    allow: [search, browse]
+  # importer:
+  #   key_env: BRIDGE_IMPORTER_KEY
+  #   allow: [search, browse, download]
+integrations:
+  webhooks:
+    receiver:
+      enabled: false
+      on: [DownloadFileComplete]
+      call: {url: http://127.0.0.1:9000/download}
+  scripts:
+    postprocess:
+      enabled: false
+      on: [DownloadFileComplete]
+      run:
+        executable: /run/current-system/sw/bin/bash
+        arglist: [postprocess.sh]

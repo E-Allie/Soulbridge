@@ -1,0 +1,26 @@
+# Use a separate private state_dir per host. Match username to the logged-in user.
+host: slskd
+username: example
+url: http://127.0.0.1:5030
+port: 5035
+webhook_env: BRIDGE_WEBHOOK_KEY
+# Optional. Needed for REST actions, snapshots and history polling.
+# key_env: BRIDGE_API_KEY
+# poll_seconds: 10
+# decision_env: SOULBRIDGE_KEY
+path_map:
+  /shares/music: /srv/music
+plugins:
+  anti_shout:
+    enabled: true
+    settings: {minlength: 10}
+  spamfilter:
+    enabled: true
+    settings: {badprivatephrases: ["unwanted phrase"]}
+  multipaste:
+    enabled: false
+    allow: [send]
+  upload_playlist:
+    enabled: false
+    path: /path/to/upload_playlist
+    settings: {dedup: true}

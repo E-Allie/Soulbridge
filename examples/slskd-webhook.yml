@@ -1,0 +1,13 @@
+# Merge into the daemon configuration. Replace the placeholder with the same
+# random secret you set as BRIDGE_WEBHOOK_KEY in the service environment.
+integrations:
+  webhooks:
+    bridge:
+      on: [DownloadFileComplete, UploadFileComplete, RoomMessageReceived, PrivateMessageReceived]
+      call:
+        url: http://127.0.0.1:5035/events
+        headers:
+          - name: X-Soulbridge-Key
+            value: REPLACE_WITH_RANDOM_SECRET
+      timeout: 5000
+      retry: {attempts: 3}

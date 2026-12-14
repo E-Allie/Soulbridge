@@ -1,0 +1,208 @@
+--- a/src/slskd/Application.cs
++++ b/src/slskd/Application.cs
+@@ -5,6 +5,8 @@
+ //     █▄▄▄▄▄█▄▄█▄▄▄▄▄█▄▄█▄▄█▄▄▄▄▄█
+ //   ┍━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ━━━━ ━  ━┉   ┉     ┉
+ //   │ Copyright (c) JP Dillingham.
++//   │ Copyright (c) 2026 Soulbridge contributors.
++//   │ Modified for local Soulbridge decision hooks.
+ //   │
+ //   │ This program is free software: you can redistribute it and/or modify
+ //   │ it under the terms of the GNU Affero General Public License as published
+@@ -1115,7 +1117,7 @@
+             }
+         }
+ 
+-        private void Client_PrivateMessageReceived(object sender, PrivateMessageReceivedEventArgs args)
++        private async void Client_PrivateMessageReceived(object sender, PrivateMessageReceivedEventArgs args)
+         {
+             if (Users.IsBlacklisted(args.Username))
+             {
+@@ -1127,15 +1129,30 @@
+                 // todo: raise blacklisted message event?
+             }
+ 
+-            Messaging.Conversations.HandleMessageAsync(args.Username, PrivateMessage.FromEventArgs(args));
+-
+-            if (Options.Integrations.Pushbullet.Enabled && !args.Replayed)
+-            {
+-                _ = Pushbullet.PushAsync($"Private Message from {args.Username}", args.Username, args.Message);
+-            }
+-        }
+-
+-        private void Client_RoomMessageReceived(object sender, RoomMessageReceivedEventArgs args)
++            try
++            {
++                var text = await BridgeDecision.ApplyAsync(null, "incoming_private_chat_event", args.Username, args.Message);
++                if (text == null)
++                {
++                    await Client.AcknowledgePrivateMessageAsync(args.Id);
++                    return;
++                }
++
++                var accepted = PrivateMessage.FromEventArgs(args);
++                accepted.Message = text;
++                await Messaging.Conversations.HandleMessageAsync(args.Username, accepted);
++                if (Options.Integrations.Pushbullet.Enabled && !args.Replayed)
++                {
++                    await Pushbullet.PushAsync($"Private Message from {args.Username}", args.Username, text);
++                }
++            }
++            catch (Exception error)
++            {
++                Log.Warning("Failed to handle private message ({Error})", error.GetType().Name);
++            }
++        }
++
++        private async void Client_RoomMessageReceived(object sender, RoomMessageReceivedEventArgs args)
+         {
+             // note: this event is also subscribed in the RoomService class
+             // this handler is only used for pushbullet.
+@@ -1145,11 +1162,17 @@
+                 return;
+             }
+ 
+-            var message = RoomMessage.FromEventArgs(args, DateTime.UtcNow);
+-
+-            if (Options.Integrations.Pushbullet.Enabled && message.Message.Contains(Client.Username))
+-            {
+-                _ = Pushbullet.PushAsync($"Room Mention by {message.Username} in {message.RoomName}", message.RoomName, message.Message);
++            try
++            {
++                var text = await BridgeDecision.RoomAsync(args);
++                if (text != null && Options.Integrations.Pushbullet.Enabled && text.Contains(Client.Username))
++                {
++                    await Pushbullet.PushAsync($"Room Mention by {args.Username} in {args.RoomName}", args.RoomName, text);
++                }
++            }
++            catch (Exception error)
++            {
++                Log.Warning("Failed to handle mention ({Error})", error.GetType().Name);
+             }
+         }
+ 
+--- a/src/slskd/Messaging/RoomService.cs
++++ b/src/slskd/Messaging/RoomService.cs
+@@ -5,6 +5,8 @@
+ //     █▄▄▄▄▄█▄▄█▄▄▄▄▄█▄▄█▄▄█▄▄▄▄▄█
+ //   ┍━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ━━━━ ━  ━┉   ┉     ┉
+ //   │ Copyright (c) JP Dillingham.
++//   │ Copyright (c) 2026 Soulbridge contributors.
++//   │ Modified for local Soulbridge decision hooks.
+ //   │
+ //   │ This program is free software: you can redistribute it and/or modify
+ //   │ it under the terms of the GNU Affero General Public License as published
+@@ -238,7 +240,7 @@
+             }
+         }
+ 
+-        private void Client_RoomMessageReceived(object sender, RoomMessageReceivedEventArgs args)
++        private async void Client_RoomMessageReceived(object sender, RoomMessageReceivedEventArgs args)
+         {
+             if (Users.IsBlacklisted(args.Username))
+             {
+@@ -246,14 +248,23 @@
+                 return;
+             }
+ 
+-            var message = RoomMessage.FromEventArgs(args, DateTime.UtcNow);
+-            RoomTracker.AddOrUpdateMessage(args.RoomName, message);
+-
+-            // todo: persist these in the database before raising (why are we not??)
+-            EventBus.Raise<RoomMessageReceivedEvent>(new RoomMessageReceivedEvent
+-            {
+-                Message = message,
+-            });
++            try
++            {
++                var text = await BridgeDecision.RoomAsync(args);
++                if (text == null)
++                {
++                    return;
++                }
++
++                var message = RoomMessage.FromEventArgs(args, DateTime.UtcNow);
++                message.Message = text;
++                RoomTracker.AddOrUpdateMessage(args.RoomName, message);
++                EventBus.Raise(new RoomMessageReceivedEvent { Message = message });
++            }
++            catch (Exception error)
++            {
++                Logger.Warning("Failed to handle room message ({Error})", error.GetType().Name);
++            }
+         }
+     }
+ }--- a/src/slskd/Messaging/API/Controllers/ConversationsController.cs
++++ b/src/slskd/Messaging/API/Controllers/ConversationsController.cs
+@@ -5,6 +5,8 @@
+ //     █▄▄▄▄▄█▄▄█▄▄▄▄▄█▄▄█▄▄█▄▄▄▄▄█
+ //   ┍━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ━━━━ ━  ━┉   ┉     ┉
+ //   │ Copyright (c) JP Dillingham.
++//   │ Copyright (c) 2026 Soulbridge contributors.
++//   │ Modified for local Soulbridge decision hooks.
+ //   │
+ //   │ This program is free software: you can redistribute it and/or modify
+ //   │ it under the terms of the GNU Affero General Public License as published
+@@ -279,6 +281,12 @@
+                 return BadRequest();
+             }
+ 
++            message = await BridgeDecision.ApplyAsync(Request, "outgoing_private_chat_event", username, message);
++            if (message == null)
++            {
++                return NoContent();
++            }
++
+             await Messages.Conversations.SendMessageAsync(username, message);
+ 
+             return StatusCode(201);
+--- a/src/slskd/Messaging/API/Controllers/RoomsController.cs
++++ b/src/slskd/Messaging/API/Controllers/RoomsController.cs
+@@ -5,6 +5,8 @@
+ //     █▄▄▄▄▄█▄▄█▄▄▄▄▄█▄▄█▄▄█▄▄▄▄▄█
+ //   ┍━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ━━━━ ━  ━┉   ┉     ┉
+ //   │ Copyright (c) JP Dillingham.
++//   │ Copyright (c) 2026 Soulbridge contributors.
++//   │ Modified for local Soulbridge decision hooks.
+ //   │
+ //   │ This program is free software: you can redistribute it and/or modify
+ //   │ it under the terms of the GNU Affero General Public License as published
+@@ -139,6 +141,12 @@
+ 
+             if (Tracker.TryGet(roomName, out var _))
+             {
++                message = await BridgeDecision.ApplyAsync(Request, "outgoing_public_chat_event", roomName, message);
++                if (message == null)
++                {
++                    return NoContent();
++                }
++
+                 await Client.SendRoomMessageAsync(roomName, message);
+                 return StatusCode(StatusCodes.Status201Created);
+             }
+--- a/src/slskd/Search/API/Controllers/SearchesController.cs
++++ b/src/slskd/Search/API/Controllers/SearchesController.cs
+@@ -5,6 +5,8 @@
+ //     █▄▄▄▄▄█▄▄█▄▄▄▄▄█▄▄█▄▄█▄▄▄▄▄█
+ //   ┍━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ━━━━ ━  ━┉   ┉     ┉
+ //   │ Copyright (c) JP Dillingham.
++//   │ Copyright (c) 2026 Soulbridge contributors.
++//   │ Modified for local Soulbridge decision hooks.
+ //   │
+ //   │ This program is free software: you can redistribute it and/or modify
+ //   │ it under the terms of the GNU Affero General Public License as published
+@@ -104,7 +106,13 @@
+ 
+                 try
+                 {
+-                    search = await Searches.StartAsync(id, SearchQuery.FromText(request.SearchText), SearchScope.Network, request.ToSearchOptions());
++                    var text = await BridgeDecision.ApplyAsync(Request, "outgoing_global_search_event", request.SearchText);
++                    if (text == null)
++                    {
++                        return Conflict("Required search filter unavailable");
++                    }
++
++                    search = await Searches.StartAsync(id, SearchQuery.FromText(text), SearchScope.Network, request.ToSearchOptions());
+                     return Ok(search);
+                 }
+                 catch (Exception ex) when (ex is ArgumentException || ex is Soulseek.DuplicateTokenException)

@@ -1,0 +1,14 @@
+[Unit]
+Description=Soulbridge plugin service
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/soulbridge/environment
+ExecStart=%h/.nix-profile/bin/soulbridge -c %h/.config/soulbridge/bridge.yml serve
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,4 @@
+Name = "Soulbridge"
+Version = "0.1.0"
+Authors = ["Soulbridge contributors"]
+Description = "Expose accepted events and authorized actions to a local Soulbridge service."
