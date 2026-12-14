@@ -132,7 +132,9 @@
 +            }
          }
      }
- }--- a/src/slskd/Messaging/API/Controllers/ConversationsController.cs
+ }
+\ No newline at end of file
+--- a/src/slskd/Messaging/API/Controllers/ConversationsController.cs
 +++ b/src/slskd/Messaging/API/Controllers/ConversationsController.cs
 @@ -5,6 +5,8 @@
  //     █▄▄▄▄▄█▄▄█▄▄▄▄▄█▄▄█▄▄█▄▄▄▄▄█
